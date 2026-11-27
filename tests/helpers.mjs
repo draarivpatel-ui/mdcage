@@ -78,7 +78,7 @@ export function runCli(args, input, extra) {
 }
 
 export function makeTempDir(prefix) {
-  const scratchRoot = process.platform === 'win32' ? path.join(os.tmpdir(), 'agent-work') : '/private/tmp/agent-work';
+  const scratchRoot = path.join(os.tmpdir(), 'agent-work');
   fs.mkdirSync(scratchRoot, { recursive: true });
   return fs.mkdtempSync(path.join(scratchRoot, prefix || 'L1489-mdcage-'));
 }
