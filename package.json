@@ -1,0 +1,68 @@
+{
+  "name": "mdcage",
+  "version": "1.0.0",
+  "description": "Zero-dependency Markdown security sanitizer, link and HTML auditor, SSRF image defense, and invisible prompt-injection defense for Node.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/draarivpatel-ui/mdcage.git"
+  },
+  "homepage": "https://github.com/draarivpatel-ui/mdcage#readme",
+  "bugs": {
+    "url": "https://github.com/draarivpatel-ui/mdcage/issues"
+  },
+  "type": "module",
+  "main": "./cjs/index.cjs",
+  "module": "./src/index.mjs",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.mjs",
+      "require": "./cjs/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "mdcage": "bin/mdcage.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "cjs",
+    "types",
+    "docs",
+    "examples",
+    "README.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:cjs": "node scripts/build-cjs.mjs",
+    "check:cjs": "node scripts/build-cjs.mjs --check",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "security",
+    "markdown",
+    "markdown-sanitizer",
+    "xss",
+    "ssrf",
+    "prompt-injection",
+    "ai-security",
+    "llm-security",
+    "cwe-79",
+    "cwe-400",
+    "cwe-918",
+    "zero-dependency"
+  ],
+  "license": "MIT",
+  "sideEffects": false,
+  "dependencies": {},
+  "devDependencies": {}
+}
