@@ -213,3 +213,8 @@ test('overlapping html mutation input fails closed and remains idempotent', () =
   const second = sanitizeMarkdown(result.markdown);
   assert.equal(second.markdown, '');
 });
+
+
+test('inline code cannot cross a table delimiter boundary to hide a dangerous link', () => {
+  expectUnsafe('`foo\n| --- |\n[x](javascript:alert(1))`', 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});

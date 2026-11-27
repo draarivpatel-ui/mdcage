@@ -2365,6 +2365,17 @@ function isThematicOrSetextLine(text, line, position) {
   return count >= needed;
 }
 
+function isTableDelimiterLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x7c) return false;
+  let hyphens = 0;
+  for (let index = position; index < line.end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 0x2d) hyphens += 1;
+    else if (code !== 0x7c && code !== 0x3a && code !== 0x20 && code !== 0x09) return false;
+  }
+  return hyphens >= 3;
+}
+
 function isHtmlBoundaryLine(text, line, position) {
   if (text.charCodeAt(position) !== 0x3c || position + 1 >= line.end) return false;
   const next = text.charCodeAt(position + 1);
@@ -2395,6 +2406,7 @@ function isInlineBlockBoundary(text, line) {
     text.charCodeAt(position) === 0x3e ||
     isListBoundaryLine(text, line, position) ||
     isThematicOrSetextLine(text, line, position) ||
+    isTableDelimiterLine(text, line, position) ||
     isHtmlBoundaryLine(text, line, position) ||
     isReferenceDefinitionBoundaryLine(text, line, position);
 }
