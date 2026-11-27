@@ -238,7 +238,21 @@ function tryParseBracketLink(text, position, bracketPosition, pairMap, definitio
 function malformedLooksDangerous(text, parsed) {
   if (!parsed.inline) return false;
   const start = parsed.inline.scanStart;
-  const end = Math.min(parsed.inline.scanEnd, text.length);
+  if (start >= text.length) return false;
+  const limit = Math.min(text.length, start + 2048);
+  let end = Math.max(start, Math.min(parsed.inline.scanEnd, limit));
+  while (end < limit) {
+    const code = text.charCodeAt(end);
+    if (code === 0x29) {
+      end += 1;
+      break;
+    }
+    if ((code === 0x0a || code === 0x0d) && end + 1 < limit) {
+      const next = text.charCodeAt(end + 1);
+      if (next === 0x0a || next === 0x0d) break;
+    }
+    end += 1;
+  }
   if (end <= start) return false;
   const inspection = inspectDestination(text.slice(start, end));
   if (!inspection.explicitScheme) return false;

@@ -255,3 +255,13 @@ test('colon-bearing browser tag names are stripped as parser differential defens
 test('valid https autolink is not mistaken for a colon-bearing tag', () => {
   expectSafe('<https://example.com/x>');
 });
+
+test('allowHtml true removes anchor ping navigation side channel', () => {
+  const result = sanitizeMarkdown('<a href="https://example.com" ping="https://attacker.example/p">visible</a>', { allowHtml: true });
+  assert.equal(result.markdown, 'visible');
+});
+
+test('allowHtml true removes style attributes fail closed', () => {
+  const result = sanitizeMarkdown('<div style="color:red">visible</div>', { allowHtml: true });
+  assert.equal(result.markdown, 'visible');
+});

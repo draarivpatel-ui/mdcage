@@ -181,3 +181,35 @@ for (const input of mixedIdempotenceCases) {
     assert.equal(twice.markdown, once.markdown);
   });
 }
+
+test('inline code cannot cross a blank line to hide a dangerous link', () => {
+  const result = expectUnsafe('`foo\n\n[x](javascript:alert(1))`', 'MDCAGE_DANGEROUS_LINK_SCHEME');
+  assert.ok(!result.markdown.includes('javascript:alert'));
+});
+
+test('inline code cannot cross a blank line to hide raw html', () => {
+  expectUnsafe('`foo\n\n<script>alert(1)</script>`', 'MDCAGE_DANGEROUS_HTML_TAG');
+});
+
+test('inline code cannot cross a heading boundary to hide a dangerous link', () => {
+  expectUnsafe('`foo\n# [x](javascript:alert(1))`', 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});
+
+test('inline code cannot cross a blockquote boundary to hide a dangerous link', () => {
+  expectUnsafe('`foo\n> [x](javascript:alert(1))`', 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});
+
+test('inline code cannot cross a list boundary to hide a dangerous link', () => {
+  expectUnsafe('`foo\n- [x](javascript:alert(1))`', 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});
+
+test('inline code can still cross plain continuation lines in one paragraph', () => {
+  expectSafe('`foo\nbar\n[x](javascript:alert(1))`');
+});
+
+test('overlapping html mutation input fails closed and remains idempotent', () => {
+  const result = expectUnsafe('<<script>alert(1)</script>', 'MDCAGE_UNSTABLE_TRANSFORMATION');
+  assert.equal(result.markdown, '');
+  const second = sanitizeMarkdown(result.markdown);
+  assert.equal(second.markdown, '');
+});

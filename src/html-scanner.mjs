@@ -6,7 +6,8 @@ const DANGEROUS_TAGS = new Set([
   'input', 'button', 'textarea', 'select', 'option', 'frame', 'frameset', 'applet', 'portal', 'img'
 ]);
 const URL_ATTRIBUTES = new Set([
-  'href', 'src', 'action', 'formaction', 'poster', 'background', 'xlink:href', 'data', 'data-src'
+  'href', 'src', 'action', 'formaction', 'poster', 'background', 'xlink:href', 'data', 'data-src',
+  'ping', 'cite', 'longdesc', 'usemap', 'profile', 'manifest'
 ]);
 const VOID_TAGS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'
@@ -140,12 +141,9 @@ function tagAttributeRisks(details, policy) {
     if (attribute.name.startsWith('on')) eventHandler = true;
     if (URL_ATTRIBUTES.has(attribute.name) || attribute.name === 'srcset') {
       const classification = classifyDestination(attribute.value, 'link', policy);
-      if (classification.blocked || attribute.name === 'srcset') dangerousUrl = true;
+      if (classification.blocked || attribute.name === 'srcset' || attribute.name === 'ping') dangerousUrl = true;
     }
-    if (attribute.name === 'style') {
-      const lowered = attribute.value.toLowerCase();
-      if (lowered.indexOf('expression') !== -1 || lowered.indexOf('url') !== -1 || lowered.indexOf('javascript') !== -1) dangerousStyle = true;
-    }
+    if (attribute.name === 'style') dangerousStyle = true;
   }
   return { eventHandler, dangerousUrl, dangerousStyle };
 }

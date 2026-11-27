@@ -368,3 +368,17 @@ test('unsafe document has changed true', () => {
   const result = sanitizeMarkdown('[x](javascript:x)');
   assert.equal(result.changed, true);
 });
+
+test('maxFindings replaces the final slot with a fail closed sentinel', () => {
+  const report = auditMarkdown('\u200b'.repeat(20), { maxFindings: 3 });
+  assert.equal(report.findings.length, 3);
+  assert.equal(report.findings[2].code, 'MDCAGE_MAX_FINDINGS');
+  assert.equal(report.findings[2].severity, 'high');
+  assert.ok(report.stats.findingsTruncated > 0);
+});
+
+test('unstable transformation finding has high severity', () => {
+  const report = auditMarkdown('<<script>alert(1)</script>');
+  const finding = report.findings.find((item) => item.code === 'MDCAGE_UNSTABLE_TRANSFORMATION');
+  assert.equal(finding.severity, 'high');
+});

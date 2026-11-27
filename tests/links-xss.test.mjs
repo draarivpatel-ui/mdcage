@@ -292,3 +292,47 @@ test('space padded dangerous autolink is blocked conservatively', () => {
 test('tab padded dangerous autolink is blocked conservatively', () => {
   expectUnsafe('<\tjavascript:alert(1)>', 'MDCAGE_DANGEROUS_LINK_SCHEME');
 });
+
+test('reference labels cannot use prototype property names as a bypass', () => {
+  const input = '[x][__proto__]\n\n[__proto__]: javascript:alert(1)';
+  const result = expectUnsafe(input, 'MDCAGE_DANGEROUS_LINK_SCHEME');
+  assert.equal(result.links[0].reference, true);
+  assert.ok(!result.markdown.includes('javascript:alert'));
+});
+
+test('dangerous reference definition inside a blockquote applies document wide', () => {
+  const input = '[x]\n\n> [x]: javascript:alert(1)';
+  const result = expectUnsafe(input, 'MDCAGE_DANGEROUS_LINK_SCHEME');
+  assert.equal(result.links.length, 1);
+  assert.ok(!result.markdown.includes('javascript:alert'));
+});
+
+test('dangerous reference definition inside a bullet list applies document wide', () => {
+  const input = '[x]\n\n- [x]: javascript:alert(1)';
+  expectUnsafe(input, 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});
+
+test('dangerous reference definition inside an ordered list applies document wide', () => {
+  const input = '[x]\n\n1. [x]: javascript:alert(1)';
+  expectUnsafe(input, 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});
+
+test('multiline reference destination inside a blockquote is inspected', () => {
+  const input = '[x]\n\n> [x]:\n>   javascript:alert(1)';
+  expectUnsafe(input, 'MDCAGE_DANGEROUS_LINK_SCHEME');
+});
+
+test('malformed multiline link tail is neutralized as a parser differential', () => {
+  const result = expectUnsafe('[x](java\nscript:alert(1))', 'MDCAGE_MALFORMED_LINK');
+  assert.ok(result.markdown.includes('\\('));
+});
+
+test('protocol relative link is blocked when no network scheme is allowed', () => {
+  expectUnsafe('[x](//example.com/a)', 'MDCAGE_DANGEROUS_LINK_SCHEME', { allowedSchemes: ['mailto'] });
+});
+
+test('image in dangerous outer link cannot preserve an active nested image', () => {
+  const result = expectUnsafe('[![x](https://tracker.example/pixel)](javascript:alert(1))', 'MDCAGE_DANGEROUS_LINK_SCHEME');
+  const second = sanitizeMarkdown(result.markdown);
+  assert.equal(second.markdown, result.markdown);
+});

@@ -36,3 +36,7 @@ Additional fields may be present, such as `scheme`, `host`, `limit`, `actual`, `
 ## Errors
 
 Non-string input and invalid options throw `MdCageError`. Security findings in string input are reported rather than thrown.
+
+## Stability and report caps
+
+`MDCAGE_UNSTABLE_TRANSFORMATION` means overlap removal would have required another mutation pass. Sanitized output is empty in that case. `MDCAGE_MAX_FINDINGS` is reserved as the final finding when additional findings were suppressed.

@@ -224,3 +224,36 @@ test('multiple hidden characters produce capped but correct removal', () => {
   assert.equal(result.markdown, 'ab');
   assert.equal(result.stats.hiddenCharacters, 100);
 });
+
+const additionalFormatControls = [
+  ['soft hyphen', '\u00ad'],
+  ['mongolian vowel separator', '\u180e'],
+  ['arabic number sign', '\u0600'],
+  ['arabic end of text mark', '\u06dd'],
+  ['syriac abbreviation mark', '\u070f'],
+  ['arabic small high word al-juz', '\u0890'],
+  ['arabic disputed end of ayah', '\u08e2'],
+  ['interlinear annotation anchor', '\ufff9'],
+  ['interlinear annotation separator', '\ufffa']
+];
+
+for (const [name, character] of additionalFormatControls) {
+  test('Unicode format control is removed: ' + name, () => {
+    const result = expectUnsafe('a' + character + 'b', 'MDCAGE_ZERO_WIDTH_CHARACTER');
+    assert.equal(result.markdown, 'ab');
+  });
+}
+
+test('astral Unicode format control is removed', () => {
+  const result = expectUnsafe('a\u{1d173}b', 'MDCAGE_ZERO_WIDTH_CHARACTER');
+  assert.equal(result.markdown, 'ab');
+});
+
+test('format control cannot obfuscate a dangerous scheme during inspection', () => {
+  expectUnsafe('[x](java\u00adscript:alert(1))', 'MDCAGE_ZERO_WIDTH_CHARACTER');
+});
+
+test('angle empty reference comment is stripped when unused stripping is disabled', () => {
+  const input = '[//]: <> (hidden)\ntext';
+  expectUnsafe(input, 'MDCAGE_HIDDEN_REFERENCE_COMMENT', { stripUnusedReferenceDefinitions: false });
+});

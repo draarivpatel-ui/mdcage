@@ -11,6 +11,7 @@ import {
   isLowSurrogate,
   lineStartAfterMaxLines,
   applyEdits,
+  isUnicodeFormatControlCodePoint,
   truncateToUtf8Bytes,
   utf8ByteLength
 } from './text-utils.mjs';
@@ -22,6 +23,7 @@ function controlCategory(text, index) {
     if (index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1))) {
       const codePoint = text.codePointAt(index);
       if (codePoint >= 0xe0000 && codePoint <= 0xe007f) return { kind: 'tag', width: 2, codePoint };
+      if (isUnicodeFormatControlCodePoint(codePoint)) return { kind: 'zero-width', width: 2, codePoint };
       return { kind: 'keep', width: 2, codePoint };
     }
     return { kind: 'surrogate', width: 1, codePoint: first };
@@ -37,6 +39,7 @@ function controlCategory(text, index) {
       (codePoint >= 0x206a && codePoint <= 0x206f)) {
     return { kind: 'zero-width', width: 1, codePoint };
   }
+  if (codePoint !== 0xfeff && isUnicodeFormatControlCodePoint(codePoint)) return { kind: 'zero-width', width: 1, codePoint };
   if ((codePoint >= 0x00 && codePoint <= 0x08) || codePoint === 0x0b || codePoint === 0x0c ||
       (codePoint >= 0x0e && codePoint <= 0x1f) || (codePoint >= 0x7f && codePoint <= 0x9f)) {
     return { kind: 'control', width: 1, codePoint };
@@ -196,7 +199,8 @@ function severityForFindingCode(code) {
       code === MDCAGE_ERROR_CODES.MAX_LINKS || code === MDCAGE_ERROR_CODES.MAX_REFERENCE_DEFS ||
       code === MDCAGE_ERROR_CODES.MAX_NESTING_DEPTH || code === MDCAGE_ERROR_CODES.MAX_FINDINGS ||
       code === MDCAGE_ERROR_CODES.PRIVATE_IMAGE_HOST || code === MDCAGE_ERROR_CODES.HIDDEN_REFERENCE_COMMENT ||
-      code === MDCAGE_ERROR_CODES.BIDI_CONTROL || code === MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE) return 'high';
+      code === MDCAGE_ERROR_CODES.BIDI_CONTROL || code === MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE ||
+      code === MDCAGE_ERROR_CODES.UNSTABLE_TRANSFORMATION) return 'high';
   if (code === MDCAGE_ERROR_CODES.UNUSED_REFERENCE_DEFINITION || code === MDCAGE_ERROR_CODES.DUPLICATE_REFERENCE_DEFINITION ||
       code === MDCAGE_ERROR_CODES.MID_DOCUMENT_BOM) return 'low';
   return 'medium';
@@ -209,9 +213,28 @@ function mapBasePosition(positionMap, position) {
   return mapped === undefined ? position : mapped;
 }
 
+function ensureMaxFindingsSentinel(recorder, policy, lineIndexer, position, suppressedTotal) {
+  if (suppressedTotal === 0 || recorder.findings.some((finding) => finding.code === MDCAGE_ERROR_CODES.MAX_FINDINGS)) return;
+  const boundedPosition = Math.max(0, position || 0);
+  const location = lineIndexer.position(boundedPosition);
+  const sentinel = {
+    code: MDCAGE_ERROR_CODES.MAX_FINDINGS,
+    severity: severityForFindingCode(MDCAGE_ERROR_CODES.MAX_FINDINGS),
+    message: 'finding count exceeds the configured bound; remaining findings were suppressed',
+    position: boundedPosition,
+    line: location.line,
+    column: location.column,
+    limit: policy.maxFindings,
+    suppressed: suppressedTotal
+  };
+  if (recorder.findings.length === 0) recorder.findings.push(sentinel);
+  else recorder.findings[recorder.findings.length - 1] = sentinel;
+}
+
 function isHiddenReferenceComment(definition) {
   if (definition.looseHiddenComment) return true;
   if (definition.labelNormalized !== '//') return false;
+  if (definition.rawDestination.length === 0) return true;
   const inspection = inspectDestination(definition.rawDestination);
   return inspection.fragment || inspection.canonical.startsWith('#');
 }
@@ -304,6 +327,10 @@ function decorateLinks(links, positionMap, lineIndexer) {
 }
 
 export function analyzeMarkdown(input, options) {
+  return analyzeMarkdownWithVerification(input, options, true);
+}
+
+function analyzeMarkdownWithVerification(input, options, verifyOutput) {
   const policy = options;
   const prepared = prepareMarkdownInput(input, policy);
   const lineIndexer = createLineIndexer(prepared.inputAfterByteLimit);
@@ -348,7 +375,22 @@ export function analyzeMarkdown(input, options) {
     markdown = '';
     outputBytes = 0;
   }
+  if (verifyOutput && markdown.length > 0 && markdown !== prepared.originalInput) {
+    const verification = analyzeMarkdownWithVerification(markdown, policy, false);
+    if (verification.markdown !== markdown) {
+      addFinding(
+        MDCAGE_ERROR_CODES.UNSTABLE_TRANSFORMATION,
+        'sanitized output was not idempotent and was replaced with empty output',
+        prepared.originalInput.length,
+        {}
+      );
+      markdown = '';
+      outputBytes = 0;
+    }
+  }
 
+  const scannerSuppressed = recorder.truncatedCount() + (html.stats.findingsSuppressed || 0) + (linksScan.stats.findingsSuppressed || 0);
+  ensureMaxFindingsSentinel(recorder, policy, lineIndexer, prepared.originalInput.length, scannerSuppressed);
   const referenceLinks = linksScan.links.reduce((count, link) => count + (link.reference ? 1 : 0), 0);
   const stats = {
     inputBytes: prepared.originalBytes,
@@ -371,7 +413,7 @@ export function analyzeMarkdown(input, options) {
     maxNestingDepthObserved: structure.stats.maxNestingDepthObserved,
     editsApplied: applied.applied,
     overlappingEditsDropped: applied.droppedOverlaps,
-    findingsTruncated: recorder.truncatedCount() + (html.stats.findingsSuppressed || 0) + (linksScan.stats.findingsSuppressed || 0)
+    findingsTruncated: scannerSuppressed
   };
 
   return {

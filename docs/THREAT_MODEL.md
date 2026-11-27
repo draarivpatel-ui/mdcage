@@ -21,4 +21,4 @@ mdcage assumes the attacker controls Markdown input but does not control the hos
 
 ## Fail-closed behavior
 
-When output would exceed `maxOutputBytes`, mdcage returns an empty document rather than a truncated fragment that a later pass could reinterpret. Inputs over `maxBytes` or `maxLines` are truncated before parsing, and every truncation is reported.
+When output would exceed `maxOutputBytes`, mdcage returns an empty document rather than a truncated fragment that a later pass could reinterpret. If a transformed document is not stable under a verification pass, mdcage also returns an empty document and reports `MDCAGE_UNSTABLE_TRANSFORMATION`. Inputs over `maxBytes` or `maxLines` are truncated before parsing, and every truncation is reported. When the findings cap is reached, the final report slot is an `MDCAGE_MAX_FINDINGS` sentinel.

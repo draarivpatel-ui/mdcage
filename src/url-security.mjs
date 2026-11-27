@@ -125,6 +125,19 @@ function parseIpv6(host) {
   return groups.length === 8 ? groups : null;
 }
 
+function embeddedIpv4FromGroups(groups, highIndex) {
+  return ((groups[highIndex] << 16) | groups[highIndex + 1]) >>> 0;
+}
+
+function classifyEmbeddedIpv4(groups, highIndex, prefixReason) {
+  const embedded = embeddedIpv4FromGroups(groups, highIndex);
+  const ipv4Result = classifyIpv4(embedded);
+  return {
+    private: ipv4Result.private,
+    reason: prefixReason + '-' + ipv4Result.reason
+  };
+}
+
 function classifyIpv6(groups) {
   let allZero = true;
   for (const group of groups) if (group !== 0) allZero = false;
@@ -132,17 +145,36 @@ function classifyIpv6(groups) {
   let loopback = true;
   for (let index = 0; index < 7; index += 1) if (groups[index] !== 0) loopback = false;
   if (loopback && groups[7] === 1) return { private: true, reason: 'loopback-ipv6' };
-  let mappedPrefix = true;
-  for (let index = 0; index < 5; index += 1) if (groups[index] !== 0) mappedPrefix = false;
-  if (mappedPrefix && groups[5] === 0xffff) {
-    const mapped = ((groups[6] << 16) | groups[7]) >>> 0;
-    const ipv4Result = classifyIpv4(mapped);
-    return { private: ipv4Result.private, reason: 'ipv4-mapped-' + ipv4Result.reason };
+  let zeroThroughFour = true;
+  for (let index = 0; index < 5; index += 1) if (groups[index] !== 0) zeroThroughFour = false;
+  if (zeroThroughFour && groups[5] === 0xffff) return classifyEmbeddedIpv4(groups, 6, 'ipv4-mapped');
+  let zeroThroughThree = true;
+  for (let index = 0; index < 4; index += 1) if (groups[index] !== 0) zeroThroughThree = false;
+  if (zeroThroughThree && groups[4] === 0xffff && groups[5] === 0) {
+    return classifyEmbeddedIpv4(groups, 6, 'ipv4-translated');
   }
+  let zeroThroughFive = true;
+  for (let index = 0; index < 6; index += 1) if (groups[index] !== 0) zeroThroughFive = false;
+  if (zeroThroughFive) return classifyEmbeddedIpv4(groups, 6, 'ipv4-compatible');
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0 && groups[3] === 0 &&
+      groups[4] === 0 && groups[5] === 0) {
+    return classifyEmbeddedIpv4(groups, 6, 'nat64-well-known');
+  }
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 1) {
+    return { private: true, reason: 'nat64-local-use-ipv6' };
+  }
+  if (groups[0] === 0x2002) return classifyEmbeddedIpv4(groups, 1, 'six-to-four');
+  if (groups[0] === 0x2001 && groups[1] === 0) return { private: true, reason: 'teredo-ipv6' };
   if ((groups[0] & 0xfe00) === 0xfc00) return { private: true, reason: 'unique-local-ipv6' };
   if ((groups[0] & 0xffc0) === 0xfe80) return { private: true, reason: 'link-local-ipv6' };
+  if ((groups[0] & 0xffc0) === 0xfec0) return { private: true, reason: 'site-local-ipv6' };
   if ((groups[0] & 0xff00) === 0xff00) return { private: true, reason: 'multicast-ipv6' };
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return { private: true, reason: 'documentation-ipv6' };
+  if (groups[0] === 0x2001 && groups[1] <= 0x01ff) return { private: true, reason: 'ietf-protocol-ipv6' };
+  if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) {
+    return { private: true, reason: 'discard-ipv6' };
+  }
+  if ((groups[0] & 0xe000) !== 0x2000) return { private: true, reason: 'reserved-ipv6' };
   return { private: false, reason: 'public-ipv6' };
 }
 
@@ -230,6 +262,13 @@ export function classifyDestination(raw, type, policy) {
     reason: ''
   };
   if (inspection.empty || inspection.fragment) return result;
+  if (inspection.protocolRelative && !policy.allowedSchemes.includes('https') && !policy.allowedSchemes.includes('http')) {
+    result.blocked = true;
+    result.risk = 'blocked-scheme';
+    result.findingCode = 'MDCAGE_DANGEROUS_LINK_SCHEME';
+    result.reason = 'scheme-not-allowed';
+    return result;
+  }
   if (inspection.explicitScheme) {
     if (!policy.allowedSchemes.includes(inspection.scheme)) {
       result.blocked = true;

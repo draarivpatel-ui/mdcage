@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -77,9 +78,9 @@ export function runCli(args, input, extra) {
 }
 
 export function makeTempDir(prefix) {
-  const scratchRoot = '/private/tmp/agent-work';
+  const scratchRoot = process.platform === 'win32' ? path.join(os.tmpdir(), 'agent-work') : '/private/tmp/agent-work';
   fs.mkdirSync(scratchRoot, { recursive: true });
-  return fs.mkdtempSync(path.join(scratchRoot, prefix || 'L1481-mdcage-'));
+  return fs.mkdtempSync(path.join(scratchRoot, prefix || 'L1489-mdcage-'));
 }
 
 export function cleanupTempDir(directory) {

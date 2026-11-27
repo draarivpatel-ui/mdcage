@@ -48,7 +48,8 @@ const MDCAGE_ERROR_CODES = Object.freeze({
   UNUSED_REFERENCE_DEFINITION: 'MDCAGE_UNUSED_REFERENCE_DEFINITION',
   DUPLICATE_REFERENCE_DEFINITION: 'MDCAGE_DUPLICATE_REFERENCE_DEFINITION',
   UNCLOSED_FENCED_CODE_BLOCK: 'MDCAGE_UNCLOSED_FENCED_CODE_BLOCK',
-  SPOOFED_FENCED_CODE_BLOCK: 'MDCAGE_SPOOFED_FENCED_CODE_BLOCK'
+  SPOOFED_FENCED_CODE_BLOCK: 'MDCAGE_SPOOFED_FENCED_CODE_BLOCK',
+  UNSTABLE_TRANSFORMATION: 'MDCAGE_UNSTABLE_TRANSFORMATION'
 });
 
 const MDCAGE_FINDING_CODES = MDCAGE_ERROR_CODES;
@@ -75,7 +76,8 @@ const HIGH_CODES = new Set([
   MDCAGE_ERROR_CODES.PRIVATE_IMAGE_HOST,
   MDCAGE_ERROR_CODES.HIDDEN_REFERENCE_COMMENT,
   MDCAGE_ERROR_CODES.BIDI_CONTROL,
-  MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE
+  MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE,
+  MDCAGE_ERROR_CODES.UNSTABLE_TRANSFORMATION
 ]);
 
 const LOW_CODES = new Set([
@@ -213,6 +215,30 @@ return __exports;
 const __mdcageModule2 = (() => {
 const HEX_DIGITS = '0123456789abcdefABCDEF';
 const ASCII_PUNCTUATION = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
+
+function isUnicodeFormatControlCodePoint(codePoint) {
+  return codePoint === 0x00ad ||
+    (codePoint >= 0x0600 && codePoint <= 0x0605) ||
+    codePoint === 0x061c ||
+    codePoint === 0x06dd ||
+    codePoint === 0x070f ||
+    (codePoint >= 0x0890 && codePoint <= 0x0891) ||
+    codePoint === 0x08e2 ||
+    codePoint === 0x180e ||
+    (codePoint >= 0x200b && codePoint <= 0x200f) ||
+    (codePoint >= 0x202a && codePoint <= 0x202e) ||
+    (codePoint >= 0x2060 && codePoint <= 0x2064) ||
+    (codePoint >= 0x2066 && codePoint <= 0x206f) ||
+    codePoint === 0xfeff ||
+    (codePoint >= 0xfff9 && codePoint <= 0xfffb) ||
+    codePoint === 0x110bd ||
+    codePoint === 0x110cd ||
+    (codePoint >= 0x13430 && codePoint <= 0x1343f) ||
+    (codePoint >= 0x1bca0 && codePoint <= 0x1bca3) ||
+    (codePoint >= 0x1d173 && codePoint <= 0x1d17a) ||
+    codePoint === 0xe0001 ||
+    (codePoint >= 0xe0020 && codePoint <= 0xe007f);
+}
 
 function utf8ByteLength(value) {
   return Buffer.byteLength(value, 'utf8');
@@ -565,6 +591,7 @@ function isInvisibleSecurityCharacter(codePoint) {
     (codePoint >= 0x202a && codePoint <= 0x202e) ||
     (codePoint >= 0x2060 && codePoint <= 0x206f) ||
     (codePoint >= 0xe0000 && codePoint <= 0xe007f) ||
+    isUnicodeFormatControlCodePoint(codePoint) ||
     codePoint === 0x061c ||
     codePoint === 0xfeff;
 }
@@ -697,14 +724,22 @@ function applyEdits(text, edits) {
 function sanitizeConsoleText(text) {
   let output = '';
   for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code === 0x0a || code === 0x0d || code === 0x09) output += ' ';
-    else if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) output += '?';
-    else output += text[index];
+    const first = text.charCodeAt(index);
+    let codePoint = first;
+    let width = 1;
+    if (isHighSurrogate(first) && index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1))) {
+      codePoint = text.codePointAt(index);
+      width = 2;
+    }
+    if (first === 0x0a || first === 0x0d || first === 0x09) output += ' ';
+    else if (first < 0x20 || (first >= 0x7f && first <= 0x9f) || isUnicodeFormatControlCodePoint(codePoint)) output += '?';
+    else output += text.slice(index, index + width);
+    index += width - 1;
   }
   return output;
 }
 const __exports = Object.create(null);
+__exports["isUnicodeFormatControlCodePoint"] = isUnicodeFormatControlCodePoint;
 __exports["utf8ByteLength"] = utf8ByteLength;
 __exports["isHighSurrogate"] = isHighSurrogate;
 __exports["isLowSurrogate"] = isLowSurrogate;
@@ -870,6 +905,19 @@ function parseIpv6(host) {
   return groups.length === 8 ? groups : null;
 }
 
+function embeddedIpv4FromGroups(groups, highIndex) {
+  return ((groups[highIndex] << 16) | groups[highIndex + 1]) >>> 0;
+}
+
+function classifyEmbeddedIpv4(groups, highIndex, prefixReason) {
+  const embedded = embeddedIpv4FromGroups(groups, highIndex);
+  const ipv4Result = classifyIpv4(embedded);
+  return {
+    private: ipv4Result.private,
+    reason: prefixReason + '-' + ipv4Result.reason
+  };
+}
+
 function classifyIpv6(groups) {
   let allZero = true;
   for (const group of groups) if (group !== 0) allZero = false;
@@ -877,17 +925,36 @@ function classifyIpv6(groups) {
   let loopback = true;
   for (let index = 0; index < 7; index += 1) if (groups[index] !== 0) loopback = false;
   if (loopback && groups[7] === 1) return { private: true, reason: 'loopback-ipv6' };
-  let mappedPrefix = true;
-  for (let index = 0; index < 5; index += 1) if (groups[index] !== 0) mappedPrefix = false;
-  if (mappedPrefix && groups[5] === 0xffff) {
-    const mapped = ((groups[6] << 16) | groups[7]) >>> 0;
-    const ipv4Result = classifyIpv4(mapped);
-    return { private: ipv4Result.private, reason: 'ipv4-mapped-' + ipv4Result.reason };
+  let zeroThroughFour = true;
+  for (let index = 0; index < 5; index += 1) if (groups[index] !== 0) zeroThroughFour = false;
+  if (zeroThroughFour && groups[5] === 0xffff) return classifyEmbeddedIpv4(groups, 6, 'ipv4-mapped');
+  let zeroThroughThree = true;
+  for (let index = 0; index < 4; index += 1) if (groups[index] !== 0) zeroThroughThree = false;
+  if (zeroThroughThree && groups[4] === 0xffff && groups[5] === 0) {
+    return classifyEmbeddedIpv4(groups, 6, 'ipv4-translated');
   }
+  let zeroThroughFive = true;
+  for (let index = 0; index < 6; index += 1) if (groups[index] !== 0) zeroThroughFive = false;
+  if (zeroThroughFive) return classifyEmbeddedIpv4(groups, 6, 'ipv4-compatible');
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0 && groups[3] === 0 &&
+      groups[4] === 0 && groups[5] === 0) {
+    return classifyEmbeddedIpv4(groups, 6, 'nat64-well-known');
+  }
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 1) {
+    return { private: true, reason: 'nat64-local-use-ipv6' };
+  }
+  if (groups[0] === 0x2002) return classifyEmbeddedIpv4(groups, 1, 'six-to-four');
+  if (groups[0] === 0x2001 && groups[1] === 0) return { private: true, reason: 'teredo-ipv6' };
   if ((groups[0] & 0xfe00) === 0xfc00) return { private: true, reason: 'unique-local-ipv6' };
   if ((groups[0] & 0xffc0) === 0xfe80) return { private: true, reason: 'link-local-ipv6' };
+  if ((groups[0] & 0xffc0) === 0xfec0) return { private: true, reason: 'site-local-ipv6' };
   if ((groups[0] & 0xff00) === 0xff00) return { private: true, reason: 'multicast-ipv6' };
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return { private: true, reason: 'documentation-ipv6' };
+  if (groups[0] === 0x2001 && groups[1] <= 0x01ff) return { private: true, reason: 'ietf-protocol-ipv6' };
+  if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) {
+    return { private: true, reason: 'discard-ipv6' };
+  }
+  if ((groups[0] & 0xe000) !== 0x2000) return { private: true, reason: 'reserved-ipv6' };
   return { private: false, reason: 'public-ipv6' };
 }
 
@@ -975,6 +1042,13 @@ function classifyDestination(raw, type, policy) {
     reason: ''
   };
   if (inspection.empty || inspection.fragment) return result;
+  if (inspection.protocolRelative && !policy.allowedSchemes.includes('https') && !policy.allowedSchemes.includes('http')) {
+    result.blocked = true;
+    result.risk = 'blocked-scheme';
+    result.findingCode = 'MDCAGE_DANGEROUS_LINK_SCHEME';
+    result.reason = 'scheme-not-allowed';
+    return result;
+  }
   if (inspection.explicitScheme) {
     if (!policy.allowedSchemes.includes(inspection.scheme)) {
       result.blocked = true;
@@ -1046,7 +1120,8 @@ const DANGEROUS_TAGS = new Set([
   'input', 'button', 'textarea', 'select', 'option', 'frame', 'frameset', 'applet', 'portal', 'img'
 ]);
 const URL_ATTRIBUTES = new Set([
-  'href', 'src', 'action', 'formaction', 'poster', 'background', 'xlink:href', 'data', 'data-src'
+  'href', 'src', 'action', 'formaction', 'poster', 'background', 'xlink:href', 'data', 'data-src',
+  'ping', 'cite', 'longdesc', 'usemap', 'profile', 'manifest'
 ]);
 const VOID_TAGS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'
@@ -1180,12 +1255,9 @@ function tagAttributeRisks(details, policy) {
     if (attribute.name.startsWith('on')) eventHandler = true;
     if (URL_ATTRIBUTES.has(attribute.name) || attribute.name === 'srcset') {
       const classification = classifyDestination(attribute.value, 'link', policy);
-      if (classification.blocked || attribute.name === 'srcset') dangerousUrl = true;
+      if (classification.blocked || attribute.name === 'srcset' || attribute.name === 'ping') dangerousUrl = true;
     }
-    if (attribute.name === 'style') {
-      const lowered = attribute.value.toLowerCase();
-      if (lowered.indexOf('expression') !== -1 || lowered.indexOf('url') !== -1 || lowered.indexOf('javascript') !== -1) dangerousStyle = true;
-    }
+    if (attribute.name === 'style') dangerousStyle = true;
   }
   return { eventHandler, dangerousUrl, dangerousStyle };
 }
@@ -1597,7 +1669,21 @@ function tryParseBracketLink(text, position, bracketPosition, pairMap, definitio
 function malformedLooksDangerous(text, parsed) {
   if (!parsed.inline) return false;
   const start = parsed.inline.scanStart;
-  const end = Math.min(parsed.inline.scanEnd, text.length);
+  if (start >= text.length) return false;
+  const limit = Math.min(text.length, start + 2048);
+  let end = Math.max(start, Math.min(parsed.inline.scanEnd, limit));
+  while (end < limit) {
+    const code = text.charCodeAt(end);
+    if (code === 0x29) {
+      end += 1;
+      break;
+    }
+    if ((code === 0x0a || code === 0x0d) && end + 1 < limit) {
+      const next = text.charCodeAt(end + 1);
+      if (next === 0x0a || next === 0x0d) break;
+    }
+    end += 1;
+  }
   if (end <= start) return false;
   const inspection = inspectDestination(text.slice(start, end));
   if (!inspection.explicitScheme) return false;
@@ -1770,7 +1856,7 @@ return __exports;
 const __mdcageModule6 = (() => {
 const { isEscaped, normalizeReferenceLabel } = __mdcageModule2;
 function isSpaceOrTab(code) {
-  return code === 0x20 || code === 0x09;
+  return code === 0x20 || code === 0x09 || code === 0x00;
 }
 
 function isLineBreak(code) {
@@ -1805,6 +1891,78 @@ function skipWhitespaceWithoutBlankLine(text, position) {
     if (isLineBreak(text.charCodeAt(afterSpaces))) return { position: afterSpaces, blank: true };
     index = afterSpaces;
   }
+}
+
+function isAsciiDigitLocal(code) {
+  return code >= 0x30 && code <= 0x39;
+}
+
+function listMarkerEndInContainer(text, position, end) {
+  const code = text.charCodeAt(position);
+  if ((code === 0x2d || code === 0x2b || code === 0x2a) && position + 1 < end) {
+    const next = text.charCodeAt(position + 1);
+    if (next === 0x20 || next === 0x09) return position + 1;
+  }
+  let index = position;
+  let digits = 0;
+  while (index < end && isAsciiDigitLocal(text.charCodeAt(index)) && digits < 10) {
+    digits += 1;
+    index += 1;
+  }
+  if (digits === 0 || digits > 9 || index >= end) return -1;
+  const delimiter = text.charCodeAt(index);
+  if (delimiter !== 0x2e && delimiter !== 0x29) return -1;
+  if (index + 1 >= end) return -1;
+  const next = text.charCodeAt(index + 1);
+  return next === 0x20 || next === 0x09 ? index + 1 : -1;
+}
+
+function containerPrefixEnd(text, line) {
+  let position = line.start;
+  let prefixEnd = line.start;
+  for (;;) {
+    let cursor = position;
+    let spaces = 0;
+    while (cursor < line.end && text.charCodeAt(cursor) === 0x20 && spaces <= 3) {
+      spaces += 1;
+      cursor += 1;
+    }
+    if (cursor < line.end && text.charCodeAt(cursor) === 0x3e) {
+      position = cursor + 1;
+      if (position < line.end) {
+        const next = text.charCodeAt(position);
+        if (next === 0x20 || next === 0x09) position += 1;
+      }
+      prefixEnd = position;
+      continue;
+    }
+    if (cursor < line.end) {
+      const markerEnd = listMarkerEndInContainer(text, cursor, line.end);
+      if (markerEnd !== -1) {
+        position = markerEnd;
+        while (position < line.end) {
+          const next = text.charCodeAt(position);
+          if (next !== 0x20 && next !== 0x09) break;
+          position += 1;
+        }
+        prefixEnd = position;
+        continue;
+      }
+    }
+    break;
+  }
+  return prefixEnd;
+}
+
+function buildContainerErasedReferenceView(text, lines) {
+  let characters = null;
+  for (const line of lines) {
+    const end = containerPrefixEnd(text, line);
+    if (end === line.start) continue;
+    if (characters === null) characters = text.split('');
+    for (let position = line.start; position < end; position += 1) characters[position] = '\0';
+  }
+  return characters === null ? text : characters.join('');
 }
 
 function parseBareReferenceDestination(text, position) {
@@ -1885,6 +2043,7 @@ function finishDefinitionLine(text, position) {
 function parseReferenceDefinitionAtLine(text, lines, lineIndex) {
   const line = lines[lineIndex];
   let position = line.start;
+  while (position < line.end && text.charCodeAt(position) === 0x00) position += 1;
   let indent = 0;
   while (position < line.end && text.charCodeAt(position) === 0x20 && indent <= 4) {
     indent += 1;
@@ -1967,6 +2126,7 @@ function parseReferenceDefinitionAtLine(text, lines, lineIndex) {
 function parseReferenceDefinitions(text, lines, fenceMask) {
   const definitions = [];
   const byLabel = new Map();
+  const scanText = buildContainerErasedReferenceView(text, lines);
   let lineIndex = 0;
   while (lineIndex < lines.length) {
     const line = lines[lineIndex];
@@ -1974,7 +2134,7 @@ function parseReferenceDefinitions(text, lines, fenceMask) {
       lineIndex += 1;
       continue;
     }
-    const parsed = parseReferenceDefinitionAtLine(text, lines, lineIndex);
+    const parsed = parseReferenceDefinitionAtLine(scanText, lines, lineIndex);
     if (parsed === null) {
       lineIndex += 1;
       continue;
@@ -2009,7 +2169,7 @@ return __exports;
 /* src/structure.mjs */
 
 const __mdcageModule7 = (() => {
-const { isAsciiDigit, isEscaped, scanLines } = __mdcageModule2;
+const { isAsciiDigit, isAsciiLetter, isEscaped, scanLines } = __mdcageModule2;
 function parseFenceLine(text, line) {
   let position = line.start;
   let spaces = 0;
@@ -2137,16 +2297,138 @@ function collectBacktickRuns(text, fenceMask, delimiterMask) {
   return runs;
 }
 
-function scanInlineCode(text, fenceMask, delimiterMask) {
+function lineIsBlank(text, line) {
+  for (let position = line.start; position < line.end; position += 1) {
+    const code = text.charCodeAt(position);
+    if (code !== 0x20 && code !== 0x09) return false;
+  }
+  return true;
+}
+
+function lineIndent(text, line) {
+  let position = line.start;
+  let spaces = 0;
+  while (position < line.end && text.charCodeAt(position) === 0x20 && spaces <= 4) {
+    spaces += 1;
+    position += 1;
+  }
+  return { position, spaces, tooMuch: spaces > 3 };
+}
+
+function isAtxHeadingLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x23) return false;
+  let index = position;
+  let count = 0;
+  while (index < line.end && text.charCodeAt(index) === 0x23 && count <= 6) {
+    count += 1;
+    index += 1;
+  }
+  if (count < 1 || count > 6) return false;
+  if (index >= line.end) return true;
+  const next = text.charCodeAt(index);
+  return next === 0x20 || next === 0x09;
+}
+
+function isListBoundaryLine(text, line, position) {
+  const code = text.charCodeAt(position);
+  if ((code === 0x2d || code === 0x2b || code === 0x2a) && position + 1 < line.end) {
+    const next = text.charCodeAt(position + 1);
+    if (next === 0x20 || next === 0x09) return true;
+  }
+  let index = position;
+  let digits = 0;
+  while (index < line.end && isAsciiDigit(text.charCodeAt(index)) && digits < 10) {
+    digits += 1;
+    index += 1;
+  }
+  if (digits === 0 || digits > 9 || index >= line.end) return false;
+  const delimiter = text.charCodeAt(index);
+  if (delimiter !== 0x2e && delimiter !== 0x29) return false;
+  if (index + 1 >= line.end) return false;
+  const next = text.charCodeAt(index + 1);
+  return next === 0x20 || next === 0x09;
+}
+
+function isThematicOrSetextLine(text, line, position) {
+  const marker = text.charCodeAt(position);
+  if (marker !== 0x2d && marker !== 0x2a && marker !== 0x5f && marker !== 0x3d) return false;
+  const needed = marker === 0x3d ? 1 : 3;
+  let count = 0;
+  for (let index = position; index < line.end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === marker) {
+      count += 1;
+      continue;
+    }
+    if (code !== 0x20 && code !== 0x09) return false;
+  }
+  return count >= needed;
+}
+
+function isHtmlBoundaryLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x3c || position + 1 >= line.end) return false;
+  const next = text.charCodeAt(position + 1);
+  if (next === 0x21 || next === 0x3f || isAsciiLetter(next)) return true;
+  return next === 0x2f && position + 2 < line.end && isAsciiLetter(text.charCodeAt(position + 2));
+}
+
+function isReferenceDefinitionBoundaryLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x5b) return false;
+  for (let index = position + 1; index < line.end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 0x5b && !isEscaped(text, index)) return false;
+    if (code === 0x5d && !isEscaped(text, index)) {
+      return index + 1 < line.end && text.charCodeAt(index + 1) === 0x3a;
+    }
+  }
+  return false;
+}
+
+function isInlineBlockBoundary(text, line) {
+  if (lineIsBlank(text, line)) return true;
+  const indent = lineIndent(text, line);
+  if (indent.tooMuch || indent.position >= line.end) return false;
+  const position = indent.position;
+  const fence = parseFenceLine(text, line);
+  if (fence !== null) return true;
+  return isAtxHeadingLine(text, line, position) ||
+    text.charCodeAt(position) === 0x3e ||
+    isListBoundaryLine(text, line, position) ||
+    isThematicOrSetextLine(text, line, position) ||
+    isHtmlBoundaryLine(text, line, position) ||
+    isReferenceDefinitionBoundaryLine(text, line, position);
+}
+
+function buildInlineSegments(text, lines) {
+  const segments = new Int32Array(text.length);
+  let segment = 0;
+  for (const line of lines) {
+    let lineSegment = segment;
+    if (isInlineBlockBoundary(text, line)) {
+      segment += 1;
+      lineSegment = segment;
+      segment += 1;
+    }
+    const end = Math.min(line.newlineEnd, text.length);
+    for (let position = line.start; position < end; position += 1) segments[position] = lineSegment;
+  }
+  return segments;
+}
+
+function scanInlineCode(text, fenceMask, delimiterMask, lines) {
   const mask = new Uint8Array(text.length);
   const runs = collectBacktickRuns(text, fenceMask, delimiterMask);
-  const positionsByLength = new Map();
-  for (let index = 0; index < runs.length; index += 1) {
-    const length = runs[index].length;
-    if (!positionsByLength.has(length)) positionsByLength.set(length, []);
-    positionsByLength.get(length).push(index);
+  const segments = buildInlineSegments(text, lines);
+  const nextSame = new Int32Array(runs.length);
+  nextSame.fill(-1);
+  const seen = new Map();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const segment = runs[index].start < text.length ? segments[runs[index].start] : -1;
+    const key = runs[index].length + ':' + segment;
+    runs[index].segment = segment;
+    if (seen.has(key)) nextSame[index] = seen.get(key);
+    seen.set(key, index);
   }
-  const pointers = new Map();
   const consumed = new Uint8Array(runs.length);
   let inlineCodeSpans = 0;
   let index = 0;
@@ -2155,20 +2437,15 @@ function scanInlineCode(text, fenceMask, delimiterMask) {
       index += 1;
       continue;
     }
-    const length = runs[index].length;
-    const positions = positionsByLength.get(length);
-    let pointer = pointers.get(length) || 0;
-    while (pointer < positions.length && (positions[pointer] <= index || consumed[positions[pointer]] !== 0)) pointer += 1;
-    if (pointer < positions.length) {
-      const closeIndex = positions[pointer];
+    let closeIndex = nextSame[index];
+    while (closeIndex !== -1 && consumed[closeIndex] !== 0) closeIndex = nextSame[closeIndex];
+    if (closeIndex !== -1) {
       for (let nested = index; nested <= closeIndex; nested += 1) consumed[nested] = 1;
       maskRange(mask, runs[index].start, runs[closeIndex].end, 2);
       inlineCodeSpans += 1;
-      pointers.set(length, pointer + 1);
       index = closeIndex + 1;
     } else {
       consumed[index] = 1;
-      pointers.set(length, pointer);
       index += 1;
     }
   }
@@ -2239,7 +2516,7 @@ function analyzeNesting(text, lines, protectedMask, policy) {
 function scanMarkdownStructure(text, policy) {
   const lines = scanLines(text);
   const fenced = scanFencedBlocks(text, lines);
-  const inline = scanInlineCode(text, fenced.fenceMask, fenced.delimiterMask);
+  const inline = scanInlineCode(text, fenced.fenceMask, fenced.delimiterMask, lines);
   const protectedMask = new Uint8Array(text.length);
   for (let index = 0; index < text.length; index += 1) {
     protectedMask[index] = fenced.fenceMask[index] !== 0 ? 1 : inline.inlineMask[index];
@@ -2274,7 +2551,7 @@ const { scanHtmlConstructs } = __mdcageModule4;
 const { scanMarkdownLinks } = __mdcageModule5;
 const { buildReferenceDefinitionMask, parseReferenceDefinitions } = __mdcageModule6;
 const { scanMarkdownStructure } = __mdcageModule7;
-const { countLines, createLineIndexer, isHighSurrogate, isLowSurrogate, lineStartAfterMaxLines, applyEdits, truncateToUtf8Bytes, utf8ByteLength } = __mdcageModule2;
+const { countLines, createLineIndexer, isHighSurrogate, isLowSurrogate, lineStartAfterMaxLines, applyEdits, isUnicodeFormatControlCodePoint, truncateToUtf8Bytes, utf8ByteLength } = __mdcageModule2;
 const { classifyDestination, inspectDestination } = __mdcageModule3;
 function controlCategory(text, index) {
   const first = text.charCodeAt(index);
@@ -2282,6 +2559,7 @@ function controlCategory(text, index) {
     if (index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1))) {
       const codePoint = text.codePointAt(index);
       if (codePoint >= 0xe0000 && codePoint <= 0xe007f) return { kind: 'tag', width: 2, codePoint };
+      if (isUnicodeFormatControlCodePoint(codePoint)) return { kind: 'zero-width', width: 2, codePoint };
       return { kind: 'keep', width: 2, codePoint };
     }
     return { kind: 'surrogate', width: 1, codePoint: first };
@@ -2297,6 +2575,7 @@ function controlCategory(text, index) {
       (codePoint >= 0x206a && codePoint <= 0x206f)) {
     return { kind: 'zero-width', width: 1, codePoint };
   }
+  if (codePoint !== 0xfeff && isUnicodeFormatControlCodePoint(codePoint)) return { kind: 'zero-width', width: 1, codePoint };
   if ((codePoint >= 0x00 && codePoint <= 0x08) || codePoint === 0x0b || codePoint === 0x0c ||
       (codePoint >= 0x0e && codePoint <= 0x1f) || (codePoint >= 0x7f && codePoint <= 0x9f)) {
     return { kind: 'control', width: 1, codePoint };
@@ -2456,7 +2735,8 @@ function severityForFindingCode(code) {
       code === MDCAGE_ERROR_CODES.MAX_LINKS || code === MDCAGE_ERROR_CODES.MAX_REFERENCE_DEFS ||
       code === MDCAGE_ERROR_CODES.MAX_NESTING_DEPTH || code === MDCAGE_ERROR_CODES.MAX_FINDINGS ||
       code === MDCAGE_ERROR_CODES.PRIVATE_IMAGE_HOST || code === MDCAGE_ERROR_CODES.HIDDEN_REFERENCE_COMMENT ||
-      code === MDCAGE_ERROR_CODES.BIDI_CONTROL || code === MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE) return 'high';
+      code === MDCAGE_ERROR_CODES.BIDI_CONTROL || code === MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE ||
+      code === MDCAGE_ERROR_CODES.UNSTABLE_TRANSFORMATION) return 'high';
   if (code === MDCAGE_ERROR_CODES.UNUSED_REFERENCE_DEFINITION || code === MDCAGE_ERROR_CODES.DUPLICATE_REFERENCE_DEFINITION ||
       code === MDCAGE_ERROR_CODES.MID_DOCUMENT_BOM) return 'low';
   return 'medium';
@@ -2469,9 +2749,28 @@ function mapBasePosition(positionMap, position) {
   return mapped === undefined ? position : mapped;
 }
 
+function ensureMaxFindingsSentinel(recorder, policy, lineIndexer, position, suppressedTotal) {
+  if (suppressedTotal === 0 || recorder.findings.some((finding) => finding.code === MDCAGE_ERROR_CODES.MAX_FINDINGS)) return;
+  const boundedPosition = Math.max(0, position || 0);
+  const location = lineIndexer.position(boundedPosition);
+  const sentinel = {
+    code: MDCAGE_ERROR_CODES.MAX_FINDINGS,
+    severity: severityForFindingCode(MDCAGE_ERROR_CODES.MAX_FINDINGS),
+    message: 'finding count exceeds the configured bound; remaining findings were suppressed',
+    position: boundedPosition,
+    line: location.line,
+    column: location.column,
+    limit: policy.maxFindings,
+    suppressed: suppressedTotal
+  };
+  if (recorder.findings.length === 0) recorder.findings.push(sentinel);
+  else recorder.findings[recorder.findings.length - 1] = sentinel;
+}
+
 function isHiddenReferenceComment(definition) {
   if (definition.looseHiddenComment) return true;
   if (definition.labelNormalized !== '//') return false;
+  if (definition.rawDestination.length === 0) return true;
   const inspection = inspectDestination(definition.rawDestination);
   return inspection.fragment || inspection.canonical.startsWith('#');
 }
@@ -2564,6 +2863,10 @@ function decorateLinks(links, positionMap, lineIndexer) {
 }
 
 function analyzeMarkdown(input, options) {
+  return analyzeMarkdownWithVerification(input, options, true);
+}
+
+function analyzeMarkdownWithVerification(input, options, verifyOutput) {
   const policy = options;
   const prepared = prepareMarkdownInput(input, policy);
   const lineIndexer = createLineIndexer(prepared.inputAfterByteLimit);
@@ -2608,7 +2911,22 @@ function analyzeMarkdown(input, options) {
     markdown = '';
     outputBytes = 0;
   }
+  if (verifyOutput && markdown.length > 0 && markdown !== prepared.originalInput) {
+    const verification = analyzeMarkdownWithVerification(markdown, policy, false);
+    if (verification.markdown !== markdown) {
+      addFinding(
+        MDCAGE_ERROR_CODES.UNSTABLE_TRANSFORMATION,
+        'sanitized output was not idempotent and was replaced with empty output',
+        prepared.originalInput.length,
+        {}
+      );
+      markdown = '';
+      outputBytes = 0;
+    }
+  }
 
+  const scannerSuppressed = recorder.truncatedCount() + (html.stats.findingsSuppressed || 0) + (linksScan.stats.findingsSuppressed || 0);
+  ensureMaxFindingsSentinel(recorder, policy, lineIndexer, prepared.originalInput.length, scannerSuppressed);
   const referenceLinks = linksScan.links.reduce((count, link) => count + (link.reference ? 1 : 0), 0);
   const stats = {
     inputBytes: prepared.originalBytes,
@@ -2631,7 +2949,7 @@ function analyzeMarkdown(input, options) {
     maxNestingDepthObserved: structure.stats.maxNestingDepthObserved,
     editsApplied: applied.applied,
     overlappingEditsDropped: applied.droppedOverlaps,
-    findingsTruncated: recorder.truncatedCount() + (html.stats.findingsSuppressed || 0) + (linksScan.stats.findingsSuppressed || 0)
+    findingsTruncated: scannerSuppressed
   };
 
   return {

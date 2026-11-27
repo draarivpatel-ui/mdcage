@@ -236,3 +236,32 @@ test('agent preset allows safe relative image', () => {
 test('agent preset rejects http link scheme even when image is public', () => {
   expectUnsafe('![x](http://cdn.example.com/x.png)', 'MDCAGE_DANGEROUS_LINK_SCHEME', { preset: 'agent' });
 });
+
+const transitionIpv6Hosts = [
+  ['NAT64 well-known loopback', '[64:ff9b::127.0.0.1]'],
+  ['NAT64 well-known loopback hex', '[64:ff9b::7f00:1]'],
+  ['NAT64 local-use prefix', '[64:ff9b:1::7f00:1]'],
+  ['6to4 loopback', '[2002:7f00:1::]'],
+  ['6to4 private network', '[2002:a00:1::]'],
+  ['Teredo prefix', '[2001:0::5efe:127.0.0.1]'],
+  ['IPv4 compatible loopback', '[::127.0.0.1]'],
+  ['IPv4 compatible loopback hex', '[::7f00:1]'],
+  ['IPv4 translated loopback', '[::ffff:0:127.0.0.1]'],
+  ['site local IPv6', '[fec0::1]'],
+  ['discard only IPv6', '[100::1]']
+];
+
+for (const [name, host] of transitionIpv6Hosts) {
+  test('transition or special IPv6 image host is blocked: ' + name, () => {
+    const result = expectUnsafe('![x](http://' + host + '/pixel)', 'MDCAGE_PRIVATE_IMAGE_HOST', { allowExternalImages: true });
+    assert.equal(result.links[0].hostIsPrivate, true);
+  });
+}
+
+test('public global IPv6 image host remains allowed when external images are enabled', () => {
+  expectSafe('![x](http://[2606:4700:4700::1111]/pixel)', { allowExternalImages: true });
+});
+
+test('public NAT64 embedded IPv4 host remains classified as public', () => {
+  expectSafe('![x](http://[64:ff9b::808:808]/pixel)', { allowExternalImages: true });
+});

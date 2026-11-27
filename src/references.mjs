@@ -1,7 +1,7 @@
 import { isEscaped, normalizeReferenceLabel } from './text-utils.mjs';
 
 function isSpaceOrTab(code) {
-  return code === 0x20 || code === 0x09;
+  return code === 0x20 || code === 0x09 || code === 0x00;
 }
 
 function isLineBreak(code) {
@@ -36,6 +36,78 @@ function skipWhitespaceWithoutBlankLine(text, position) {
     if (isLineBreak(text.charCodeAt(afterSpaces))) return { position: afterSpaces, blank: true };
     index = afterSpaces;
   }
+}
+
+function isAsciiDigitLocal(code) {
+  return code >= 0x30 && code <= 0x39;
+}
+
+function listMarkerEndInContainer(text, position, end) {
+  const code = text.charCodeAt(position);
+  if ((code === 0x2d || code === 0x2b || code === 0x2a) && position + 1 < end) {
+    const next = text.charCodeAt(position + 1);
+    if (next === 0x20 || next === 0x09) return position + 1;
+  }
+  let index = position;
+  let digits = 0;
+  while (index < end && isAsciiDigitLocal(text.charCodeAt(index)) && digits < 10) {
+    digits += 1;
+    index += 1;
+  }
+  if (digits === 0 || digits > 9 || index >= end) return -1;
+  const delimiter = text.charCodeAt(index);
+  if (delimiter !== 0x2e && delimiter !== 0x29) return -1;
+  if (index + 1 >= end) return -1;
+  const next = text.charCodeAt(index + 1);
+  return next === 0x20 || next === 0x09 ? index + 1 : -1;
+}
+
+function containerPrefixEnd(text, line) {
+  let position = line.start;
+  let prefixEnd = line.start;
+  for (;;) {
+    let cursor = position;
+    let spaces = 0;
+    while (cursor < line.end && text.charCodeAt(cursor) === 0x20 && spaces <= 3) {
+      spaces += 1;
+      cursor += 1;
+    }
+    if (cursor < line.end && text.charCodeAt(cursor) === 0x3e) {
+      position = cursor + 1;
+      if (position < line.end) {
+        const next = text.charCodeAt(position);
+        if (next === 0x20 || next === 0x09) position += 1;
+      }
+      prefixEnd = position;
+      continue;
+    }
+    if (cursor < line.end) {
+      const markerEnd = listMarkerEndInContainer(text, cursor, line.end);
+      if (markerEnd !== -1) {
+        position = markerEnd;
+        while (position < line.end) {
+          const next = text.charCodeAt(position);
+          if (next !== 0x20 && next !== 0x09) break;
+          position += 1;
+        }
+        prefixEnd = position;
+        continue;
+      }
+    }
+    break;
+  }
+  return prefixEnd;
+}
+
+function buildContainerErasedReferenceView(text, lines) {
+  let characters = null;
+  for (const line of lines) {
+    const end = containerPrefixEnd(text, line);
+    if (end === line.start) continue;
+    if (characters === null) characters = text.split('');
+    for (let position = line.start; position < end; position += 1) characters[position] = '\0';
+  }
+  return characters === null ? text : characters.join('');
 }
 
 function parseBareReferenceDestination(text, position) {
@@ -116,6 +188,7 @@ function finishDefinitionLine(text, position) {
 function parseReferenceDefinitionAtLine(text, lines, lineIndex) {
   const line = lines[lineIndex];
   let position = line.start;
+  while (position < line.end && text.charCodeAt(position) === 0x00) position += 1;
   let indent = 0;
   while (position < line.end && text.charCodeAt(position) === 0x20 && indent <= 4) {
     indent += 1;
@@ -198,6 +271,7 @@ function parseReferenceDefinitionAtLine(text, lines, lineIndex) {
 export function parseReferenceDefinitions(text, lines, fenceMask) {
   const definitions = [];
   const byLabel = new Map();
+  const scanText = buildContainerErasedReferenceView(text, lines);
   let lineIndex = 0;
   while (lineIndex < lines.length) {
     const line = lines[lineIndex];
@@ -205,7 +279,7 @@ export function parseReferenceDefinitions(text, lines, fenceMask) {
       lineIndex += 1;
       continue;
     }
-    const parsed = parseReferenceDefinitionAtLine(text, lines, lineIndex);
+    const parsed = parseReferenceDefinitionAtLine(scanText, lines, lineIndex);
     if (parsed === null) {
       lineIndex += 1;
       continue;

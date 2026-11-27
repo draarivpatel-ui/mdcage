@@ -12,11 +12,11 @@ mdcage is designed for applications that accept Markdown from untrusted users, b
 - Preserves valid fenced code blocks and inline code spans while treating unclosed or parser-differential fences as unsafe.
 - Removes raw HTML tags, markup declarations, processing instructions, and HTML comments outside code by default.
 - Blocks external Markdown images by default in the strict and agent presets.
-- Always blocks literal loopback, private, link-local, metadata, multicast, and reserved IP image targets, including IPv4-mapped IPv6 forms.
-- Removes Unicode Tags characters, zero-width characters, bidi overrides and isolates, mid-document byte order marks, selected C0 and C1 controls, and unpaired UTF-16 surrogates.
+- Always blocks literal loopback, private, link-local, metadata, multicast, reserved, and transition-mechanism IP image targets, including IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64, 6to4, and Teredo IPv6 forms.
+- Removes Unicode Tags characters, Unicode format controls, zero-width characters, bidi overrides and isolates, mid-document byte order marks, selected C0 and C1 controls, and unpaired UTF-16 surrogates.
 - Removes reference-comment tricks such as `[//]: # (hidden instruction)` and strips unused reference definitions that are invisible in rendered Markdown.
-- Enforces input, output, line, link, reference-definition, nesting, and findings bounds.
-- Sanitization is idempotent: sanitizing the result again returns the same Markdown.
+- Enforces input, output, line, link, reference-definition, nesting, and findings bounds. Suppressed findings are signaled by an `MDCAGE_MAX_FINDINGS` sentinel.
+- Sanitization is idempotent: sanitizing the result again returns the same Markdown. If overlap removal would require a second mutation pass, mdcage fails closed to an empty document and reports `MDCAGE_UNSTABLE_TRANSFORMATION`.
 - No runtime or development npm dependencies.
 
 ## Install
@@ -150,7 +150,7 @@ Exit codes:
 - `1`: one or more security findings were produced.
 - `2`: usage, input, UTF-8, or runtime error.
 
-The CLI reads UTF-8 files or standard input. It does not execute Markdown and never follows URLs.
+The CLI reads UTF-8 files or standard input. Standard input is retained only up to the configured input byte cap plus a small UTF-8 boundary allowance. It does not execute Markdown and never follows URLs.
 
 ## Scope and non-goals
 

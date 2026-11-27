@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
 import process from 'node:process';
-import { auditMarkdown, extractLinks, sanitizeMarkdown, MDCAGE_VERSION } from '../src/index.mjs';
+import { auditMarkdown, createMarkdownPolicy, extractLinks, sanitizeMarkdown, MDCAGE_VERSION } from '../src/index.mjs';
 import { sanitizeConsoleText } from '../src/text-utils.mjs';
 
 function usage() {
@@ -62,9 +62,22 @@ function parseArgs(argv) {
   return { command, file: positional[0], options };
 }
 
-async function readStdinBuffer() {
+async function readStdinBuffer(byteLimit) {
   const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  let retained = 0;
+  for await (const chunk of process.stdin) {
+    const buffer = Buffer.from(chunk);
+    const remaining = Math.max(0, byteLimit - retained);
+    if (remaining > 0) {
+      const allowed = Math.min(buffer.length, remaining);
+      chunks.push(buffer.subarray(0, allowed));
+      retained += allowed;
+    }
+    if (buffer.length > remaining) {
+      process.stdin.destroy();
+      break;
+    }
+  }
   return Buffer.concat(chunks);
 }
 
@@ -109,15 +122,22 @@ async function main() {
     process.stdout.write(MDCAGE_VERSION + '\n');
     return 0;
   }
+  const options = policyOptions(parsed.options);
+  let inputByteLimit;
+  try {
+    inputByteLimit = createMarkdownPolicy(options).maxBytes + 4;
+  } catch (error) {
+    errorOut(error && error.message ? error.message : error);
+    return 2;
+  }
   let input;
   try {
-    const buffer = parsed.file === '-' ? await readStdinBuffer() : await fs.readFile(parsed.file);
+    const buffer = parsed.file === '-' ? await readStdinBuffer(inputByteLimit) : await fs.readFile(parsed.file);
     input = decodeUtf8(buffer);
   } catch (error) {
     errorOut(error.code === 'MDCAGE_INVALID_UTF8' ? 'input is not valid UTF-8' : 'cannot read input: ' + error.message);
     return 2;
   }
-  const options = policyOptions(parsed.options);
   try {
     if (parsed.command === 'audit') {
       const report = auditMarkdown(input, options);

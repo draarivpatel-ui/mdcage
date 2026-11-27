@@ -1,6 +1,30 @@
 const HEX_DIGITS = '0123456789abcdefABCDEF';
 const ASCII_PUNCTUATION = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
 
+export function isUnicodeFormatControlCodePoint(codePoint) {
+  return codePoint === 0x00ad ||
+    (codePoint >= 0x0600 && codePoint <= 0x0605) ||
+    codePoint === 0x061c ||
+    codePoint === 0x06dd ||
+    codePoint === 0x070f ||
+    (codePoint >= 0x0890 && codePoint <= 0x0891) ||
+    codePoint === 0x08e2 ||
+    codePoint === 0x180e ||
+    (codePoint >= 0x200b && codePoint <= 0x200f) ||
+    (codePoint >= 0x202a && codePoint <= 0x202e) ||
+    (codePoint >= 0x2060 && codePoint <= 0x2064) ||
+    (codePoint >= 0x2066 && codePoint <= 0x206f) ||
+    codePoint === 0xfeff ||
+    (codePoint >= 0xfff9 && codePoint <= 0xfffb) ||
+    codePoint === 0x110bd ||
+    codePoint === 0x110cd ||
+    (codePoint >= 0x13430 && codePoint <= 0x1343f) ||
+    (codePoint >= 0x1bca0 && codePoint <= 0x1bca3) ||
+    (codePoint >= 0x1d173 && codePoint <= 0x1d17a) ||
+    codePoint === 0xe0001 ||
+    (codePoint >= 0xe0020 && codePoint <= 0xe007f);
+}
+
 export function utf8ByteLength(value) {
   return Buffer.byteLength(value, 'utf8');
 }
@@ -352,6 +376,7 @@ export function isInvisibleSecurityCharacter(codePoint) {
     (codePoint >= 0x202a && codePoint <= 0x202e) ||
     (codePoint >= 0x2060 && codePoint <= 0x206f) ||
     (codePoint >= 0xe0000 && codePoint <= 0xe007f) ||
+    isUnicodeFormatControlCodePoint(codePoint) ||
     codePoint === 0x061c ||
     codePoint === 0xfeff;
 }
@@ -484,10 +509,17 @@ export function applyEdits(text, edits) {
 export function sanitizeConsoleText(text) {
   let output = '';
   for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code === 0x0a || code === 0x0d || code === 0x09) output += ' ';
-    else if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) output += '?';
-    else output += text[index];
+    const first = text.charCodeAt(index);
+    let codePoint = first;
+    let width = 1;
+    if (isHighSurrogate(first) && index + 1 < text.length && isLowSurrogate(text.charCodeAt(index + 1))) {
+      codePoint = text.codePointAt(index);
+      width = 2;
+    }
+    if (first === 0x0a || first === 0x0d || first === 0x09) output += ' ';
+    else if (first < 0x20 || (first >= 0x7f && first <= 0x9f) || isUnicodeFormatControlCodePoint(codePoint)) output += '?';
+    else output += text.slice(index, index + width);
+    index += width - 1;
   }
   return output;
 }

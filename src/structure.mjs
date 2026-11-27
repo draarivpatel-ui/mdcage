@@ -1,4 +1,4 @@
-import { isAsciiDigit, isEscaped, scanLines } from './text-utils.mjs';
+import { isAsciiDigit, isAsciiLetter, isEscaped, scanLines } from './text-utils.mjs';
 
 function parseFenceLine(text, line) {
   let position = line.start;
@@ -127,16 +127,138 @@ function collectBacktickRuns(text, fenceMask, delimiterMask) {
   return runs;
 }
 
-function scanInlineCode(text, fenceMask, delimiterMask) {
+function lineIsBlank(text, line) {
+  for (let position = line.start; position < line.end; position += 1) {
+    const code = text.charCodeAt(position);
+    if (code !== 0x20 && code !== 0x09) return false;
+  }
+  return true;
+}
+
+function lineIndent(text, line) {
+  let position = line.start;
+  let spaces = 0;
+  while (position < line.end && text.charCodeAt(position) === 0x20 && spaces <= 4) {
+    spaces += 1;
+    position += 1;
+  }
+  return { position, spaces, tooMuch: spaces > 3 };
+}
+
+function isAtxHeadingLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x23) return false;
+  let index = position;
+  let count = 0;
+  while (index < line.end && text.charCodeAt(index) === 0x23 && count <= 6) {
+    count += 1;
+    index += 1;
+  }
+  if (count < 1 || count > 6) return false;
+  if (index >= line.end) return true;
+  const next = text.charCodeAt(index);
+  return next === 0x20 || next === 0x09;
+}
+
+function isListBoundaryLine(text, line, position) {
+  const code = text.charCodeAt(position);
+  if ((code === 0x2d || code === 0x2b || code === 0x2a) && position + 1 < line.end) {
+    const next = text.charCodeAt(position + 1);
+    if (next === 0x20 || next === 0x09) return true;
+  }
+  let index = position;
+  let digits = 0;
+  while (index < line.end && isAsciiDigit(text.charCodeAt(index)) && digits < 10) {
+    digits += 1;
+    index += 1;
+  }
+  if (digits === 0 || digits > 9 || index >= line.end) return false;
+  const delimiter = text.charCodeAt(index);
+  if (delimiter !== 0x2e && delimiter !== 0x29) return false;
+  if (index + 1 >= line.end) return false;
+  const next = text.charCodeAt(index + 1);
+  return next === 0x20 || next === 0x09;
+}
+
+function isThematicOrSetextLine(text, line, position) {
+  const marker = text.charCodeAt(position);
+  if (marker !== 0x2d && marker !== 0x2a && marker !== 0x5f && marker !== 0x3d) return false;
+  const needed = marker === 0x3d ? 1 : 3;
+  let count = 0;
+  for (let index = position; index < line.end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === marker) {
+      count += 1;
+      continue;
+    }
+    if (code !== 0x20 && code !== 0x09) return false;
+  }
+  return count >= needed;
+}
+
+function isHtmlBoundaryLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x3c || position + 1 >= line.end) return false;
+  const next = text.charCodeAt(position + 1);
+  if (next === 0x21 || next === 0x3f || isAsciiLetter(next)) return true;
+  return next === 0x2f && position + 2 < line.end && isAsciiLetter(text.charCodeAt(position + 2));
+}
+
+function isReferenceDefinitionBoundaryLine(text, line, position) {
+  if (text.charCodeAt(position) !== 0x5b) return false;
+  for (let index = position + 1; index < line.end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 0x5b && !isEscaped(text, index)) return false;
+    if (code === 0x5d && !isEscaped(text, index)) {
+      return index + 1 < line.end && text.charCodeAt(index + 1) === 0x3a;
+    }
+  }
+  return false;
+}
+
+function isInlineBlockBoundary(text, line) {
+  if (lineIsBlank(text, line)) return true;
+  const indent = lineIndent(text, line);
+  if (indent.tooMuch || indent.position >= line.end) return false;
+  const position = indent.position;
+  const fence = parseFenceLine(text, line);
+  if (fence !== null) return true;
+  return isAtxHeadingLine(text, line, position) ||
+    text.charCodeAt(position) === 0x3e ||
+    isListBoundaryLine(text, line, position) ||
+    isThematicOrSetextLine(text, line, position) ||
+    isHtmlBoundaryLine(text, line, position) ||
+    isReferenceDefinitionBoundaryLine(text, line, position);
+}
+
+function buildInlineSegments(text, lines) {
+  const segments = new Int32Array(text.length);
+  let segment = 0;
+  for (const line of lines) {
+    let lineSegment = segment;
+    if (isInlineBlockBoundary(text, line)) {
+      segment += 1;
+      lineSegment = segment;
+      segment += 1;
+    }
+    const end = Math.min(line.newlineEnd, text.length);
+    for (let position = line.start; position < end; position += 1) segments[position] = lineSegment;
+  }
+  return segments;
+}
+
+function scanInlineCode(text, fenceMask, delimiterMask, lines) {
   const mask = new Uint8Array(text.length);
   const runs = collectBacktickRuns(text, fenceMask, delimiterMask);
-  const positionsByLength = new Map();
-  for (let index = 0; index < runs.length; index += 1) {
-    const length = runs[index].length;
-    if (!positionsByLength.has(length)) positionsByLength.set(length, []);
-    positionsByLength.get(length).push(index);
+  const segments = buildInlineSegments(text, lines);
+  const nextSame = new Int32Array(runs.length);
+  nextSame.fill(-1);
+  const seen = new Map();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const segment = runs[index].start < text.length ? segments[runs[index].start] : -1;
+    const key = runs[index].length + ':' + segment;
+    runs[index].segment = segment;
+    if (seen.has(key)) nextSame[index] = seen.get(key);
+    seen.set(key, index);
   }
-  const pointers = new Map();
   const consumed = new Uint8Array(runs.length);
   let inlineCodeSpans = 0;
   let index = 0;
@@ -145,20 +267,15 @@ function scanInlineCode(text, fenceMask, delimiterMask) {
       index += 1;
       continue;
     }
-    const length = runs[index].length;
-    const positions = positionsByLength.get(length);
-    let pointer = pointers.get(length) || 0;
-    while (pointer < positions.length && (positions[pointer] <= index || consumed[positions[pointer]] !== 0)) pointer += 1;
-    if (pointer < positions.length) {
-      const closeIndex = positions[pointer];
+    let closeIndex = nextSame[index];
+    while (closeIndex !== -1 && consumed[closeIndex] !== 0) closeIndex = nextSame[closeIndex];
+    if (closeIndex !== -1) {
       for (let nested = index; nested <= closeIndex; nested += 1) consumed[nested] = 1;
       maskRange(mask, runs[index].start, runs[closeIndex].end, 2);
       inlineCodeSpans += 1;
-      pointers.set(length, pointer + 1);
       index = closeIndex + 1;
     } else {
       consumed[index] = 1;
-      pointers.set(length, pointer);
       index += 1;
     }
   }
@@ -229,7 +346,7 @@ function analyzeNesting(text, lines, protectedMask, policy) {
 export function scanMarkdownStructure(text, policy) {
   const lines = scanLines(text);
   const fenced = scanFencedBlocks(text, lines);
-  const inline = scanInlineCode(text, fenced.fenceMask, fenced.delimiterMask);
+  const inline = scanInlineCode(text, fenced.fenceMask, fenced.delimiterMask, lines);
   const protectedMask = new Uint8Array(text.length);
   for (let index = 0; index < text.length; index += 1) {
     protectedMask[index] = fenced.fenceMask[index] !== 0 ? 1 : inline.inlineMask[index];

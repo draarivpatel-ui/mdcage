@@ -230,3 +230,15 @@ test('CLI usage documents exit codes', () => {
   assert.ok(result.stdout.includes('1 unsafe'));
   assert.ok(result.stdout.includes('2 usage'));
 });
+
+test('stdin byte cap stays bounded and truncates oversized input', () => {
+  const result = runCli(['audit', '-', '--max-bytes', '10'], 'x'.repeat(200000));
+  assert.equal(result.status, 1);
+  assert.ok(result.stdout.includes('MDCAGE_MAX_BYTES'));
+});
+
+test('stderr neutralizes format controls in user supplied arguments', () => {
+  const result = runCli(['wat\u00adabc']);
+  assert.equal(result.status, 2);
+  assert.ok(!result.stderr.includes('\u00ad'));
+});
