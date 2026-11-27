@@ -13,6 +13,15 @@ function timedSanitize(input, options) {
   return { result, elapsed };
 }
 
+function bestTimedSanitize(input, options) {
+  let best = null;
+  for (let index = 0; index < 2; index += 1) {
+    const measurement = timedSanitize(input, options);
+    if (best === null || measurement.elapsed < best.elapsed) best = measurement;
+  }
+  return best;
+}
+
 function expectLinearishBehavior(name, input, options) {
   assert.ok(input.length >= 100000, name + ' fixture length is ' + input.length);
   const first = timedSanitize(input, options);
@@ -101,23 +110,23 @@ test('linear scan: utf16 surrogate noise at 100k', () => {
 });
 
 test('scaling ratio stays sub-quadratic for overlapping malformed links', () => {
-  const smallInput = repeatToLength('[x]((a', 25000);
-  const largeInput = repeatToLength('[x]((a', 100000);
-  const small = timedSanitize(smallInput);
-  const large = timedSanitize(largeInput);
+  const smallInput = repeatToLength('[x]((a', 100000);
+  const largeInput = repeatToLength('[x]((a', 400000);
+  const small = bestTimedSanitize(smallInput);
+  const large = bestTimedSanitize(largeInput);
   assert.ok(large.elapsed < 5000, 'large input took ' + large.elapsed + 'ms');
   const ratio = large.elapsed / Math.max(1, small.elapsed);
-  assert.ok(ratio < 12, 'scaling ratio ' + ratio + ' suggests nonlinear behavior');
+  assert.ok(ratio < 8, 'scaling ratio ' + ratio + ' suggests nonlinear behavior');
 });
 
 test('scaling ratio stays sub-quadratic for backtick runs', () => {
-  const smallInput = repeatToLength('`a``b', 25000);
-  const largeInput = repeatToLength('`a``b', 100000);
-  const small = timedSanitize(smallInput);
-  const large = timedSanitize(largeInput);
+  const smallInput = repeatToLength('`a``b', 100000);
+  const largeInput = repeatToLength('`a``b', 400000);
+  const small = bestTimedSanitize(smallInput);
+  const large = bestTimedSanitize(largeInput);
   assert.ok(large.elapsed < 5000, 'large input took ' + large.elapsed + 'ms');
   const ratio = large.elapsed / Math.max(1, small.elapsed);
-  assert.ok(ratio < 12, 'scaling ratio ' + ratio + ' suggests nonlinear behavior');
+  assert.ok(ratio < 8, 'scaling ratio ' + ratio + ' suggests nonlinear behavior');
 });
 
 test('findings remain capped under hostile amplification', () => {
