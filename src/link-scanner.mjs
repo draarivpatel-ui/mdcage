@@ -235,31 +235,6 @@ function tryParseBracketLink(text, position, bracketPosition, pairMap, definitio
   };
 }
 
-function malformedLooksDangerous(text, parsed) {
-  if (!parsed.inline) return false;
-  const start = parsed.inline.scanStart;
-  if (start >= text.length) return false;
-  const limit = Math.min(text.length, start + 2048);
-  let end = Math.max(start, Math.min(parsed.inline.scanEnd, limit));
-  while (end < limit) {
-    const code = text.charCodeAt(end);
-    if (code === 0x29) {
-      end += 1;
-      break;
-    }
-    if ((code === 0x0a || code === 0x0d) && end + 1 < limit) {
-      const next = text.charCodeAt(end + 1);
-      if (next === 0x0a || next === 0x0d) break;
-    }
-    end += 1;
-  }
-  if (end <= start) return false;
-  const inspection = inspectDestination(text.slice(start, end));
-  if (!inspection.explicitScheme) return false;
-  return inspection.scheme === 'javascript' || inspection.scheme === 'vbscript' || inspection.scheme === 'data' ||
-    inspection.scheme === 'file' || inspection.scheme === 'blob';
-}
-
 export function scanMarkdownLinks(text, protectedMask, referenceMask, htmlMask, nextGreaterThan, definitionsData, policy) {
   const pairMap = buildBracketPairs(text, protectedMask, referenceMask, htmlMask);
   const budget = createScanBudget(text);
@@ -339,17 +314,15 @@ export function scanMarkdownLinks(text, protectedMask, referenceMask, htmlMask, 
       continue;
     }
     if (parsed.malformed) {
-      if (parsed.inline && (parsed.inline.exhausted || malformedLooksDangerous(text, parsed))) {
-        findings.push({
-          code: 'MDCAGE_MALFORMED_LINK',
-          message: 'malformed link-like construct contains a scanner differential or unsafe scheme',
-          position: parsed.start,
-          details: {}
-        });
-        const paren = parsed.close + 1;
-        if (paren < text.length && text.charCodeAt(paren) === 0x28) {
-          edits.push({ start: paren, end: paren + 1, replacement: '\\(', priority: 7, kind: 'malformed-link' });
-        }
+      findings.push({
+        code: 'MDCAGE_MALFORMED_LINK',
+        message: 'malformed link-like construct contains a scanner differential and was neutralized',
+        position: parsed.start,
+        details: {}
+      });
+      const paren = parsed.close + 1;
+      if (paren < text.length && text.charCodeAt(paren) === 0x28) {
+        edits.push({ start: paren, end: paren + 1, replacement: '\\(', priority: 7, kind: 'malformed-link' });
       }
       position = bracketPosition + 1;
       continue;

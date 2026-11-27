@@ -336,3 +336,9 @@ test('image in dangerous outer link cannot preserve an active nested image', () 
   const second = sanitizeMarkdown(result.markdown);
   assert.equal(second.markdown, result.markdown);
 });
+
+
+test('malformed link opener is escaped even when the tail is not independently classified', () => {
+  const result = expectUnsafe('[x](not-a-link', 'MDCAGE_MALFORMED_LINK');
+  assert.ok(result.markdown.includes('\\('));
+});

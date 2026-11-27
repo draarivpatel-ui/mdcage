@@ -22,6 +22,23 @@ function expectLinearishBehavior(name, input, options) {
   return first;
 }
 
+
+test('required hostile opener shapes complete in under 100ms at 100k', () => {
+  const shapes = [
+    ['open brackets', '[ [ [ [ '],
+    ['open parentheses', '((('],
+    ['open angles', '<<<'],
+    ['emphasis stars', '***'],
+    ['blockquote markers', '>>>']
+  ];
+  for (const [name, piece] of shapes) {
+    const input = repeatToLength(piece, 100000);
+    timedSanitize(input);
+    const measurement = timedSanitize(input);
+    assert.ok(measurement.elapsed < 100, name + ' took ' + measurement.elapsed + 'ms');
+  }
+});
+
 test('linear scan: overlapping malformed link openers at 100k', () => {
   expectLinearishBehavior('malformed links', repeatToLength('[x]((a', 100000));
 });

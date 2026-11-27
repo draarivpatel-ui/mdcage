@@ -61,55 +61,73 @@ function normalizeInvisibleAndControlCharacters(text, findingLimit) {
     midDocumentBom: 0
   };
   let outputLength = 0;
+  let segmentStart = 0;
+  let removedAny = false;
+  const flushKeptSegment = (end) => {
+    if (end <= segmentStart) return;
+    if (removedAny) {
+      for (let position = segmentStart; position < end; position += 1) {
+        positionMap[outputLength + position - segmentStart] = position;
+      }
+    }
+    parts.push(text.slice(segmentStart, end));
+    outputLength += end - segmentStart;
+    segmentStart = end;
+  };
   let index = 0;
   while (index < text.length) {
     const category = controlCategory(text, index);
     if (category.kind === 'keep') {
-      const piece = text.slice(index, index + category.width);
-      for (let unit = 0; unit < category.width; unit += 1) positionMap[outputLength + unit] = index + unit;
-      parts.push(piece);
-      outputLength += category.width;
+      index += category.width;
+      continue;
+    }
+    if (!removedAny) {
+      removedAny = true;
+      const identityEnd = outputLength + index - segmentStart;
+      for (let position = 0; position < identityEnd; position += 1) positionMap[position] = position;
+    }
+    flushKeptSegment(index);
+    let code = MDCAGE_ERROR_CODES.CONTROL_CHARACTER;
+    let message = 'invisible or non-printing control character removed';
+    let countKey = 'control';
+    if (category.kind === 'zero-width') {
+      code = MDCAGE_ERROR_CODES.ZERO_WIDTH_CHARACTER;
+      message = 'zero-width or invisible Unicode character removed';
+      countKey = 'zeroWidth';
+    } else if (category.kind === 'bidi') {
+      code = MDCAGE_ERROR_CODES.BIDI_CONTROL;
+      message = 'bidirectional override or isolate control removed';
+      countKey = 'bidi';
+    } else if (category.kind === 'tag') {
+      code = MDCAGE_ERROR_CODES.UNICODE_TAG_CHARACTER;
+      message = 'Unicode Tags block character removed';
+      countKey = 'unicodeTag';
+    } else if (category.kind === 'surrogate') {
+      code = MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE;
+      message = 'unpaired UTF-16 surrogate removed';
+      countKey = 'unpairedSurrogate';
+    } else if (category.kind === 'bom') {
+      code = MDCAGE_ERROR_CODES.MID_DOCUMENT_BOM;
+      message = 'mid-document byte order mark removed';
+      countKey = 'midDocumentBom';
+    }
+    counts[countKey] += 1;
+    if (findings.length < findingLimit) {
+      findings.push({
+        code,
+        message,
+        position: index,
+        originalPosition: true,
+        details: { codePoint: category.codePoint }
+      });
     } else {
-      let code = MDCAGE_ERROR_CODES.CONTROL_CHARACTER;
-      let message = 'invisible or non-printing control character removed';
-      let countKey = 'control';
-      if (category.kind === 'zero-width') {
-        code = MDCAGE_ERROR_CODES.ZERO_WIDTH_CHARACTER;
-        message = 'zero-width or invisible Unicode character removed';
-        countKey = 'zeroWidth';
-      } else if (category.kind === 'bidi') {
-        code = MDCAGE_ERROR_CODES.BIDI_CONTROL;
-        message = 'bidirectional override or isolate control removed';
-        countKey = 'bidi';
-      } else if (category.kind === 'tag') {
-        code = MDCAGE_ERROR_CODES.UNICODE_TAG_CHARACTER;
-        message = 'Unicode Tags block character removed';
-        countKey = 'unicodeTag';
-      } else if (category.kind === 'surrogate') {
-        code = MDCAGE_ERROR_CODES.UNPAIRED_SURROGATE;
-        message = 'unpaired UTF-16 surrogate removed';
-        countKey = 'unpairedSurrogate';
-      } else if (category.kind === 'bom') {
-        code = MDCAGE_ERROR_CODES.MID_DOCUMENT_BOM;
-        message = 'mid-document byte order mark removed';
-        countKey = 'midDocumentBom';
-      }
-      counts[countKey] += 1;
-      if (findings.length < findingLimit) {
-        findings.push({
-          code,
-          message,
-          position: index,
-          originalPosition: true,
-          details: { codePoint: category.codePoint }
-        });
-      } else {
-        suppressedFindings += 1;
-      }
+      suppressedFindings += 1;
     }
     index += category.width;
+    segmentStart = index;
   }
-  positionMap[outputLength] = text.length;
+  flushKeptSegment(text.length);
+  if (removedAny) positionMap[outputLength] = text.length;
   return { text: parts.join(''), positionMap, findings, counts, suppressedFindings };
 }
 

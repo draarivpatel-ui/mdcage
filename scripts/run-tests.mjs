@@ -14,7 +14,7 @@ if (testFiles.length === 0) {
   console.error('no test files found');
   process.exitCode = 1;
 } else {
-  const result = spawnSync(process.execPath, ['--test', ...testFiles], {
+  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...testFiles], {
     cwd: root,
     stdio: 'inherit'
   });
